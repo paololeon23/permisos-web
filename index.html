@@ -12,11 +12,11 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet" /></noscript>
-    <link rel="stylesheet" href="css/shell.css?v=20261119n" />
-    <link rel="stylesheet" href="css/styles.css?v=20261119d" />
-    <link rel="stylesheet" href="css/dashboard.css?v=20261119d" />
-    <link rel="stylesheet" href="css/responsive.css?v=20261119d" />
-    <link rel="stylesheet" href="css/permisos.css?v=20261119pdf" />
+    <link rel="stylesheet" href="css/shell.css?v=20261202pad" />
+    <link rel="stylesheet" href="css/styles.css?v=20261202clean" />
+    <link rel="stylesheet" href="css/dashboard.css?v=20261202clean" />
+    <link rel="stylesheet" href="css/responsive.css?v=20261202pad" />
+    <link rel="stylesheet" href="css/permisos.css?v=20261202dp" />
   </head>
   <body>
     <div id="backdrop" class="backdrop"></div>
@@ -131,68 +131,86 @@
           </aside>
           </div>
 
-          <section class="hr-board" aria-label="Control interno">
+          <section class="hr-board" aria-label="Resumen diario">
             <div class="hr-head">
-              <h2>Control de RR.HH.</h2>
-              <p>Entre a cada módulo. Los números salen de permisos, campo y las alertas del día.</p>
+              <div class="hr-head-main">
+                <p class="hr-kicker">Resumen diario</p>
+                <h2>Control de RR.HH.</h2>
+                <p>Solo el movimiento del día. Permisos, campo, movimientos y alertas.</p>
+              </div>
+              <time class="hr-date" id="hr-date" datetime="">—</time>
             </div>
             <div class="hr-grid">
               <a class="hr-mod" href="#/detalle">
                 <span>Permisos</span>
                 <strong id="hr-perm">0</strong>
-                <small>Registros del formulario QU-GH-FR-16</small>
+                <small>Pases de salida del día</small>
               </a>
               <a class="hr-mod" href="#/campo">
                 <span>Incidencia Campo</span>
                 <strong id="hr-campo">0</strong>
-                <small>Registros de la hoja. Busque un DNI para el historial</small>
+                <small>Registros de campo del día</small>
               </a>
               <a class="hr-mod" href="#/movimientos">
                 <span>Movimientos</span>
                 <strong id="hr-mov">0</strong>
-                <small>Quién filtró, actualizó o imprimió</small>
+                <small>Acciones registradas hoy</small>
               </a>
               <a class="hr-mod hr-mod-alert" href="#/dashboard">
                 <span>Alertas de hoy</span>
                 <strong id="hr-alertas">0</strong>
-                <small>Incidencias que entraron en este momento</small>
+                <small>Incidencias ingresadas hoy</small>
               </a>
             </div>
           </section>
 
-          <section class="brief-row" aria-label="Seguimiento del día">
-            <article class="brief-card">
-              <header class="brief-head">
-                <span class="brief-photo"><img src="assets/alertas.png" alt="" /></span>
+          <section class="dash-panels" aria-label="Seguimiento del día">
+            <article class="dash-panel">
+              <header class="dash-panel-head">
                 <div>
-                  <p>Hoy, en este momento</p>
-                  <h2>Alertas</h2>
+                  <p>Campo</p>
+                  <h3>Últimas incidencias</h3>
                 </div>
+                <a class="dash-panel-link" href="#/campo">Ver todo</a>
               </header>
-              <ul class="brief-list" id="brief-alertas"></ul>
-              <button type="button" class="brief-more" data-brief="alertas">Ver más</button>
+              <div class="dash-feed" id="dash-feed">
+                <p class="dash-empty">Sin incidencias recientes.</p>
+              </div>
             </article>
-            <article class="brief-card">
-              <header class="brief-head">
-                <span class="brief-photo"><img src="assets/arandano.png" alt="" /></span>
+
+            <article class="dash-panel">
+              <header class="dash-panel-head">
                 <div>
-                  <p>Más de 3 registros</p>
-                  <h2>En observación</h2>
+                  <p>Atención</p>
+                  <h3>Pendientes</h3>
                 </div>
               </header>
-              <ul class="brief-list" id="brief-observa"></ul>
-              <button type="button" class="brief-more" data-brief="observa">Ver más</button>
+              <ul class="dash-pend" id="dash-pend">
+                <li>
+                  <span>Permisos por revisar</span>
+                  <b id="pend-perm">0</b>
+                </li>
+                <li>
+                  <span>Incidencias críticas</span>
+                  <b id="pend-campo">0</b>
+                </li>
+                <li>
+                  <span>Sin carnet verificado</span>
+                  <b id="pend-carnet">0</b>
+                </li>
+              </ul>
             </article>
-            <article class="brief-card">
-              <header class="brief-head">
-                <span class="brief-photo"><img src="assets/calendario.png" alt="" /></span>
+
+            <article class="dash-panel">
+              <header class="dash-panel-head">
                 <div>
-                  <p>Para revisar hoy</p>
-                  <h2>Permisos de hoy</h2>
+                  <p>Semana en curso</p>
+                  <h3>Estadísticas</h3>
                 </div>
+                <span class="dash-week-total" id="dash-week-total">0</span>
               </header>
-              <ul class="brief-list" id="brief-hoy"></ul>
-              <button type="button" class="brief-more" data-brief="hoy">Ver más</button>
+              <div class="dash-week" id="dash-week" aria-hidden="true"></div>
+              <p class="dash-week-note" id="dash-week-note">Permisos + incidencias de campo</p>
             </article>
           </section>
         </section>
@@ -283,19 +301,27 @@
               </div>
             </article>
           </div>
-          <div class="detalle-filters filters">
+          <div class="detalle-filters filters campo-filters">
             <label class="field"><span>Desde</span><input id="campo-desde" type="date" aria-label="Desde campo" /></label>
             <label class="field"><span>Hasta</span><input id="campo-hasta" type="date" aria-label="Hasta campo" /></label>
             <label class="field"><span>Motivo</span>
               <select id="campo-motivo" aria-label="Motivo campo">
                 <option value="*">Todos los motivos</option>
-                <option value="instruccion">Instrucción</option>
-                <option value="tardia">Tardía</option>
+                <option value="instruccion">Incumplió la instrucción</option>
+                <option value="tardia">Llegada tardía</option>
                 <option value="falta">Inasistencia</option>
-                <option value="epp">EPP</option>
-                <option value="bpa">BPA</option>
-                <option value="fruta">Fruta</option>
+                <option value="epp">EPP y seguridad</option>
+                <option value="bpa">BPA e inocuidad</option>
+                <option value="fruta">Calidad de fruta</option>
                 <option value="conducta">Conducta</option>
+              </select>
+            </label>
+            <label class="field"><span>Nivel</span>
+              <select id="campo-nivel" aria-label="Nivel campo">
+                <option value="*">Todos los niveles</option>
+                <option value="Incidencia">Incidencia</option>
+                <option value="Estado crítico">Estado crítico</option>
+                <option value="Medida">Medida</option>
               </select>
             </label>
           </div>
@@ -306,6 +332,10 @@
                 <input id="campo-dni" type="search" inputmode="numeric" placeholder="DNI (historial)" aria-label="Buscar por DNI" />
                 <button type="button" class="tool-btn" id="campo-buscar">Buscar</button>
                 <button type="button" class="ghost-btn" id="campo-hoy">Hoy</button>
+                <button type="button" class="excel-btn" id="campo-excel" aria-label="Exportar Excel">
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8l-5-5z"/><path d="M14 3v5h5"/><path d="M8.8 17.2 11 12l2.2 5.2M9.6 15.2h2.8"/></svg>
+                  Excel
+                </button>
               </div>
             </div>
             <div class="table-scroll table-scroll-lg">
@@ -352,21 +382,6 @@
       <div class="loading-card"><span class="spin"></span><span id="loading-text">Cargando…</span></div>
     </div>
 
-    <div id="brief-modal" class="brief-modal" hidden>
-      <div class="brief-dialog" role="dialog" aria-modal="true" aria-labelledby="brief-modal-title">
-        <header class="brief-dialog-head">
-          <span class="brief-photo"><img id="brief-modal-img" alt="" /></span>
-          <div>
-            <p id="brief-modal-kicker"></p>
-            <h2 id="brief-modal-title"></h2>
-          </div>
-          <button type="button" class="icon-btn" id="brief-modal-close" aria-label="Cerrar">✕</button>
-        </header>
-        <ul id="brief-modal-list" class="brief-modal-list"></ul>
-        <footer id="brief-pager" class="brief-pager"></footer>
-      </div>
-    </div>
-
     <div id="campo-modal" class="campo-modal" hidden>
       <div class="campo-dialog" role="dialog" aria-modal="true" aria-labelledby="campo-modal-name">
         <header class="campo-dialog-head">
@@ -399,18 +414,18 @@
     <script src="vendor/html2pdf.bundle.min.js?v=20261113d"></script>
     <script src="js/config.js?v=20261113d"></script>
     <script src="js/performance.js?v=20261113d"></script>
-    <script src="js/audit.js?v=20261119s"></script>
+    <script src="js/audit.js?v=20261202hoy"></script>
     <script src="js/api.js?v=20261113d"></script>
     <script src="js/data.js?v=20261119real"></script>
     <script src="js/selects.js?v=20261113d"></script>
+    <script src="js/datepicker.js?v=20261202dp"></script>
     <script src="js/filters.js?v=20261113d"></script>
-    <script src="js/kpis.js?v=20261119s"></script>
+    <script src="js/kpis.js?v=20261202hoy"></script>
     <script src="js/table.js?v=20261119pase"></script>
-    <script src="js/pdf.js?v=20261119pdf2"></script>
-    <script src="js/app.js?v=20261119real"></script>
+    <script src="js/pdf.js?v=20261119pdf3"></script>
+    <script src="js/app.js?v=20261202hoy"></script>
     <script src="js/auth.js?v=20261113d"></script>
-    <script src="js/campo.js?v=20261119acta"></script>
-    <script src="js/briefs.js?v=20261119real"></script>
-    <script src="js/shell.js?v=20261119real"></script>
+    <script src="js/campo.js?v=20261202xl"></script>
+    <script src="js/shell.js?v=20261202ui3"></script>
   </body>
 </html>

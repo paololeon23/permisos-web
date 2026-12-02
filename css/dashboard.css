@@ -220,13 +220,13 @@ table.he.perm-table td:nth-child(6) {
 table.he thead th {
   position: sticky;
   top: 0;
-  background: var(--red);
+  background: #2f5d22;
   color: #fff;
   font-weight: 700;
   text-align: left;
   padding: 11px 12px;
   white-space: nowrap;
-  border-bottom: 3px solid var(--green);
+  border-bottom: 3px solid #8dc63f;
   cursor: default;
   z-index: 1;
   font-size: 12px;

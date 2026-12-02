@@ -9,7 +9,7 @@
   }
   .topbar { padding: 18px 32px 0; }
   .workspace {
-    padding: 14px 32px 40px;
+    padding: 14px 18px 14px;
     max-width: 1680px;
   }
   .dash-head-perm {
@@ -53,8 +53,7 @@
 @media (min-width: 1800px) {
   .workspace {
     max-width: 1840px;
-    padding-left: 36px;
-    padding-right: 36px;
+    padding: 14px 18px 14px;
   }
   .dash-head-perm .kpis-icons {
     grid-template-columns: repeat(4, minmax(160px, 1fr));
@@ -81,7 +80,7 @@
   .filters {
     max-width: none;
   }
-  .workspace { padding: 12px 20px 32px; }
+  .workspace { padding: 12px 14px 14px; }
   .topbar { padding: 14px 20px 0; }
 }
 
@@ -238,7 +237,7 @@
     grid-template-columns: 1fr;
   }
   .search-bar { height: 44px; }
-  .workspace { padding: 8px 12px 24px; }
+  .workspace { padding: 8px 12px 12px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

@@ -20,8 +20,8 @@
     set("det-kpi-p", kpis.colaboradores);
     set("det-kpi-s", kpis.salud);
     set("det-kpi-v", kpis.vistoBueno);
-    set("hr-perm", kpis.total);
     set("side-perm", kpis.total);
+    if (QBE.shell && QBE.shell.paintDaily) QBE.shell.paintDaily();
     last = {
       colaboradores: kpis.colaboradores || 0,
       salud: kpis.salud || 0,

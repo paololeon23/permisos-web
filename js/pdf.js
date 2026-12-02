@@ -139,16 +139,37 @@
     ].join("");
   }
 
-  /** CSS extra para descarga PDF (mismo ancho amplio) */
+  /** Antepone un contenedor a cada selector para no tocar la vista previa. */
+  function scopeCss(css, scope) {
+    return String(css || "").replace(/(^|})(\s*)([^@{}][^{]*)\{/g, function (_, brace, space, sel) {
+      var scoped = sel
+        .split(",")
+        .map(function (part) {
+          part = part.trim();
+          return part ? scope + " " + part : part;
+        })
+        .join(",");
+      return brace + space + scoped + "{";
+    });
+  }
+
+  /** CSS extra para la copia oculta del PDF. No aplica al modal. */
   function exportPdfCss() {
-    return [
-      "*,*::before,*::after{box-sizing:border-box}",
-      ".fr16{width:100%!important;max-width:none!important;margin:0!important}",
+    var wide = [
+      ".fr16{width:202mm!important;max-width:202mm!important;margin:0!important}",
       ".fr16 table{width:100%!important}",
       ".fr16>table{border-left:0;border-right:0}",
       ".fr16>table tr>*:first-child{border-left:0}",
       ".fr16>table tr>*:last-child{border-right:0}",
     ].join("");
+    return (
+      scopeCss(formCss(), "#fr16-pdf-export") +
+      scopeCss(formCss(), ".html2pdf__container") +
+      scopeCss(wide, "#fr16-pdf-export") +
+      scopeCss(wide, ".html2pdf__container") +
+      ".html2pdf__container{position:absolute!important;left:0!important;right:auto!important;margin:0!important;width:202mm!important}" +
+      ".pdf-body-fr16 .fr16{width:100%!important;max-width:190mm!important;margin-left:auto!important;margin-right:auto!important}"
+    );
   }
 
   function docHtml(p) {
@@ -473,10 +494,7 @@
     removeExport();
     var styleEl = document.createElement("style");
     styleEl.id = "fr16-export-style";
-    styleEl.textContent =
-      formCss() +
-      exportPdfCss() +
-      ".html2pdf__container{left:0!important;right:auto!important;margin:0!important}";
+    styleEl.textContent = exportPdfCss();
     document.head.appendChild(styleEl);
 
     var holder = document.createElement("div");

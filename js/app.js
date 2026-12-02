@@ -28,7 +28,7 @@
     QBE.kpis.render(kpis);
     if (QBE.kpis.trend) QBE.kpis.trend(filtered);
     QBE.table.render(filtered);
-    if (QBE.briefs && QBE.briefs.refresh) QBE.briefs.refresh();
+    if (QBE.notify && QBE.notify.sync) QBE.notify.sync();
   }
   function usePack(next, source) {
     var rows = QBE.data.normalizeAll((next && (next.data || next.records)) || []);
@@ -54,77 +54,9 @@
           "ok"
         );
       } else setStatus("La planilla no tiene permisos todavía.", "warn");
-    } else if (source === "demo") {
-      setStatus("Sin conexión a la API · mostrando demo. Revise token/URL.", "demo");
     } else {
       setStatus("Sin datos.", "");
     }
-  }
-  function demoPack() {
-    var hoy = new Date();
-    var ymd =
-      hoy.getFullYear() +
-      "-" +
-      String(hoy.getMonth() + 1).padStart(2, "0") +
-      "-" +
-      String(hoy.getDate()).padStart(2, "0");
-    return {
-      ok: true,
-      generatedAt: new Date().toLocaleString("es-PE"),
-      data: [
-        {
-          id: "DEMO1",
-          fechaRegistro: ymd,
-          horaRegistro: "09:12:00",
-          dni: "45678912",
-          nombres: "PEREZ LOPEZ, MARIA",
-          cargo: "OPERARIA",
-          fIngreso: "2023-04-12",
-          motivo: "Salud",
-          fechaSalida: ymd,
-          horaSalida: "10:30:00",
-          observacion: "Cita médica",
-          responsable: "RAMIREZ, JORGE",
-          dniResponsable: "40111222",
-          puestoResponsable: "SUPERVISOR",
-          carnetVerificado: "SI",
-        },
-        {
-          id: "DEMO2",
-          fechaRegistro: ymd,
-          horaRegistro: "11:05:00",
-          dni: "47890123",
-          nombres: "QUISPE HUAMAN, LUIS",
-          cargo: "AYUDANTE",
-          fIngreso: "2024-01-08",
-          motivo: "Personal",
-          fechaSalida: ymd,
-          horaSalida: "12:00:00",
-          observacion: "",
-          responsable: "TORRES, ANA",
-          dniResponsable: "40999888",
-          puestoResponsable: "JEFE DE AREA",
-          carnetVerificado: "NO",
-        },
-        {
-          id: "DEMO3",
-          fechaRegistro: ymd,
-          horaRegistro: "14:20:00",
-          dni: "41234567",
-          nombres: "CASTRO DIAZ, ROSA",
-          cargo: "OPERARIA",
-          fIngreso: "2022-09-01",
-          motivo: "Por tarea",
-          fechaSalida: ymd,
-          horaSalida: "15:00:00",
-          observacion: "Trámite en planta",
-          responsable: "RAMIREZ, JORGE",
-          dniResponsable: "40111222",
-          puestoResponsable: "SUPERVISOR",
-          carnetVerificado: "SI",
-        },
-      ],
-    };
   }
   function loadParams() {
     // Siempre trae todas las fechas: el filtro (día / desde-hasta) es en el cliente

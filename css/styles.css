@@ -256,10 +256,10 @@ select option:hover {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
-.kpi-hrs { background: #7cba3d; }
-.kpi-imp { background: #c96b00; min-width: 156px; }
+.kpi-hrs { background: #2f5d22; }
+.kpi-imp { background: #2f5d22; min-width: 156px; }
 .kpi-imp .value { font-size: 18px; }
-.kpi-colab { background: #c96b00; min-width: 148px; }
+.kpi-colab { background: #2f5d22; min-width: 148px; }
 .kpi-colab .value { font-size: 22px; }
 .toolbar {
   display: flex;

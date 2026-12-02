@@ -4,13 +4,13 @@
   var API =
     "https://script.google.com/macros/s/AKfycbzGUtiJX7Qr9RY64qy_TjXj8N7vaLW1Rn8UCF8HezJPXng0HmUKJ7m6pVJu8A9JzHQ7/exec";
   var COUNTS = [
-    { id: "instruccion", label: "Instrucción" },
-    { id: "tardia", label: "Tardía" },
-    { id: "falta", label: "Inasistencia" },
-    { id: "epp", label: "EPP" },
-    { id: "bpa", label: "BPA" },
-    { id: "fruta", label: "Fruta" },
-    { id: "conducta", label: "Conducta" },
+    { id: "instruccion", label: "Incumplió la instrucción", short: "Instrucción" },
+    { id: "tardia", label: "Llegada tardía", short: "Tardía" },
+    { id: "falta", label: "Inasistencia", short: "Inasistencia" },
+    { id: "epp", label: "EPP y seguridad", short: "EPP" },
+    { id: "bpa", label: "BPA e inocuidad", short: "BPA" },
+    { id: "fruta", label: "Calidad de fruta", short: "Fruta" },
+    { id: "conducta", label: "Conducta", short: "Conducta" },
   ];
   var SIZES = [20, 50, 100];
   var state = { rows: [], view: [], page: 1, size: 20, dni: "", loaded: false, busy: false };
@@ -98,6 +98,7 @@
     var desde = $("campo-desde") ? String($("campo-desde").value || "") : "";
     var hasta = $("campo-hasta") ? String($("campo-hasta").value || "") : "";
     var motivo = $("campo-motivo") ? String($("campo-motivo").value || "*") : "*";
+    var nivel = $("campo-nivel") ? String($("campo-nivel").value || "*") : "*";
     state.view = (state.rows || []).filter(function (r) {
       var day = isoFecha(r.fecha);
       if (desde && day && day < desde) return false;
@@ -105,10 +106,26 @@
       if (motivo && motivo !== "*") {
         var hit = num(r.conteos[motivo]) > 0;
         var label = COUNTS.filter(function (c) { return c.id === motivo; })[0];
-        if (!hit && label && fold(r.incidencia).indexOf(fold(label.label)) >= 0) hit = true;
+        var inc = fold(r.incidencia);
+        if (!hit && label) {
+          if (inc.indexOf(fold(label.label)) >= 0) hit = true;
+          else if (label.short && inc.indexOf(fold(label.short)) >= 0) hit = true;
+          else if (inc.indexOf(fold(motivo)) >= 0) hit = true;
+        }
         if (!hit) return false;
       }
+      if (nivel && nivel !== "*" && nivelDe(r) !== nivel) return false;
       return true;
+    });
+    // Más reciente primero (fecha + hora)
+    state.view.sort(function (a, b) {
+      var da = isoFecha(a.fecha) || "";
+      var db = isoFecha(b.fecha) || "";
+      if (da !== db) return db.localeCompare(da);
+      var ha = String(a.hora || "");
+      var hb = String(b.hora || "");
+      if (ha !== hb) return hb.localeCompare(ha);
+      return String(b.id || "").localeCompare(String(a.id || ""));
     });
     var pages = Math.max(1, Math.ceil(state.view.length / state.size));
     if (state.page > pages) state.page = pages;
@@ -128,17 +145,21 @@
     if ($("campo-kpi-p")) $("campo-kpi-p").textContent = String(Object.keys(personas).length);
     if ($("campo-kpi-c")) $("campo-kpi-c").textContent = String(crit);
     if ($("campo-kpi-m")) $("campo-kpi-m").textContent = String(med);
-    if ($("hr-campo")) $("hr-campo").textContent = String(rows.length);
     if ($("side-campo")) $("side-campo").textContent = String(rows.length);
     if (QBE.notify && QBE.notify.sync) QBE.notify.sync();
+    else if (QBE.shell && QBE.shell.paintDaily) QBE.shell.paintDaily();
   }
   function paint() {
     applyFilter();
     var head = $("campo-head");
     var body = $("campo-body");
     if (!head || !body) return;
-    var headers = ["Código", "Fecha", "Hora", "Trabajador", "DNI", "Cargo", "Nivel", "Incidencia", "Responsable", "Acumulado"];
-    head.innerHTML = headers.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("");
+    var headers = ["Fecha", "Hora", "Trabajador", "DNI", "Cargo", "Nivel", "Incidencia", "Responsable", "Acumulado"];
+    head.innerHTML = headers
+      .map(function (h, i) {
+        return '<th' + (i === headers.length - 1 ? ' class="th-acum"' : "") + ">" + esc(h) + "</th>";
+      })
+      .join("");
     var pages = Math.max(1, Math.ceil(state.view.length / state.size));
     var from = (state.page - 1) * state.size;
     var pageRows = state.view.slice(from, from + state.size);
@@ -156,7 +177,6 @@
         .map(function (r) {
           var nivel = nivelDe(r);
           var cells = [
-            esc(r.id || "—"),
             esc(r.fecha || "—"),
             esc(r.hora || "—"),
             esc(r.trabajador || "—"),
@@ -167,7 +187,17 @@
             esc(r.responsable || "—"),
             '<button type="button" class="cnt-btn" data-campo-open="' + esc(r.id) + '" aria-label="Ver acumulado">' + countHtml(r.acumulado) + "</button>",
           ];
-          return '<tr class="campo-row" data-campo-open="' + esc(r.id) + '">' + cells.map(function (c) { return "<td>" + c + "</td>"; }).join("") + "</tr>";
+          return (
+            '<tr class="campo-row" data-campo-open="' +
+            esc(r.id) +
+            '">' +
+            cells
+              .map(function (c, i) {
+                return "<td" + (i === cells.length - 1 ? ' class="td-acum"' : "") + ">" + c + "</td>";
+              })
+              .join("") +
+            "</tr>"
+          );
         })
         .join("");
     }
@@ -353,6 +383,10 @@
           $("campo-motivo").value = "*";
           if (QBE.selects) QBE.selects.refresh($("campo-motivo"));
         }
+        if ($("campo-nivel")) {
+          $("campo-nivel").value = "*";
+          if (QBE.selects) QBE.selects.refresh($("campo-nivel"));
+        }
         if (state.dni) load("");
         else {
           state.page = 1;
@@ -360,7 +394,12 @@
         }
       });
     }
-    ["campo-desde", "campo-hasta", "campo-motivo"].forEach(function (id) {
+    if ($("campo-excel")) {
+      $("campo-excel").addEventListener("click", function () {
+        exportExcel();
+      });
+    }
+    ["campo-desde", "campo-hasta", "campo-motivo", "campo-nivel"].forEach(function (id) {
       var el = $(id);
       if (!el) return;
       el.addEventListener("change", function () {
@@ -394,6 +433,36 @@
     }
   }
 
+  /* Quita frases plantilla que se repiten en todos; deja solo lo puntual para RR.HH. */
+  function esFrasePlantilla(s) {
+    var t = fold(s);
+    if (!t) return true;
+    if (/^se registra( llamada de)? incidencia a /.test(t)) return true;
+    if (/^incidencia\s*:/.test(t)) return true;
+    if (/queda constancia del registro/.test(t)) return true;
+    if (/es la (primera|segunda|tercera|cuarta|\d+)\s*(vez|incidencia)/.test(t)) return true;
+    if (/^llamada de incidencia/.test(t)) return true;
+    return false;
+  }
+  function observacionesPuntuales(texto) {
+    var raw = String(texto || "").replace(/\s+/g, " ").trim();
+    if (!raw) return [];
+    var parts = raw
+      .replace(/([.!?])\s+/g, "$1|")
+      .split("|")
+      .map(function (p) { return p.trim().replace(/^[·\-–]\s*/, ""); })
+      .filter(function (p) { return p.length > 2; });
+    var out = [];
+    var seen = {};
+    parts.forEach(function (p) {
+      if (esFrasePlantilla(p)) return;
+      var key = fold(p);
+      if (seen[key]) return;
+      seen[key] = 1;
+      out.push(p);
+    });
+    return out;
+  }
   function openActa(id) {
     var row = null;
     (state.rows || []).forEach(function (r) {
@@ -413,10 +482,10 @@
         }).join("") +
         "<tr class=\"acta-total\"><td>Acumulado</td><td>" + countHtml(row.acumulado) + "</td></tr></tbody></table>"
       : '<p class="acta-empty">Sin cantidades en este registro.</p>';
-    var frases = String(row.texto || "").replace(/\.\s+/g, ".|").split("|").filter(function (p) { return p.trim(); });
-    var texto = frases.length
-      ? "<ul class=\"acta-texto\">" + frases.map(function (p) { return "<li>" + esc(p.trim()) + "</li>"; }).join("") + "</ul>"
-      : '<p class="acta-empty">Sin constancia escrita.</p>';
+    var puntos = observacionesPuntuales(row.texto);
+    var texto = puntos.length
+      ? "<ul class=\"acta-texto\">" + puntos.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>"
+      : '<p class="acta-empty">Sin observación puntual. Solo figura el tipo de incidencia arriba.</p>';
     body.innerHTML =
       '<div class="acta-top">' + nivelHtml(nivel) + "<span>" + esc(row.id || "—") + "</span></div>" +
       '<dl class="acta-facts">' +
@@ -427,7 +496,7 @@
       "<div><dt>DNI responsable</dt><dd>" + esc(row.dniResp || "—") + "</dd></div>" +
       "</dl>" +
       '<section class="acta-block"><h3>Registros</h3>' + tabla + "</section>" +
-      '<section class="acta-block"><h3>Constancia</h3>' + texto + "</section>";
+      '<section class="acta-block"><h3>Observación para RR.HH.</h3>' + texto + "</section>";
     modal.hidden = false;
   }
   function closeActa() {
@@ -437,6 +506,85 @@
   function rows() {
     return state.rows.slice();
   }
+  function exportExcel() {
+    applyFilter();
+    var rows = state.view || [];
+    if (!rows.length) {
+      if (QBE.shell && QBE.shell.toast) QBE.shell.toast("No hay incidencias para exportar.", true);
+      return false;
+    }
+    var headers = [
+      "Fecha",
+      "Hora",
+      "Trabajador",
+      "DNI",
+      "Cargo",
+      "Nivel",
+      "Incidencia",
+      "Responsable",
+      "DNI responsable",
+      "Acumulado",
+      "Observación",
+    ];
+    var aoa = [headers];
+    rows.forEach(function (r) {
+      var obs = observacionesPuntuales(r.texto).join(" ");
+      aoa.push([
+        r.fecha || "",
+        r.hora || "",
+        r.trabajador || "",
+        r.dni || "",
+        r.cargo || "",
+        nivelDe(r),
+        r.incidencia || "",
+        r.responsable || "",
+        r.dniResp || "",
+        num(r.acumulado) || 0,
+        obs || "",
+      ]);
+    });
+    var stamp = new Date();
+    var name =
+      "incidencia-campo-" +
+      stamp.getFullYear() +
+      ("0" + (stamp.getMonth() + 1)).slice(-2) +
+      ("0" + stamp.getDate()).slice(-2) +
+      ".xlsx";
+    try {
+      if (typeof XLSX !== "undefined" && XLSX.utils && XLSX.writeFile) {
+        var wb = XLSX.utils.book_new();
+        var ws = XLSX.utils.aoa_to_sheet(aoa);
+        ws["!cols"] = headers.map(function (h) {
+          return { wch: Math.max(12, String(h).length + 4) };
+        });
+        XLSX.utils.book_append_sheet(wb, ws, "Incidencia Campo");
+        XLSX.writeFile(wb, name);
+      } else {
+        var lines = aoa.map(function (row) {
+          return row
+            .map(function (v) {
+              var s = String(v == null ? "" : v);
+              if (/[",\n;]/.test(s)) return '"' + s.replace(/"/g, '""') + '"';
+              return s;
+            })
+            .join(";");
+        });
+        var blob = new Blob(["\ufeff" + lines.join("\n")], { type: "text/csv;charset=utf-8" });
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = name.replace(/\.xlsx$/i, ".csv");
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      }
+      if (QBE.shell && QBE.shell.toast) QBE.shell.toast("Excel listo · " + name);
+      if (QBE.audit) QBE.audit.add("Excel Incidencia Campo", rows.length + " registros");
+      return true;
+    } catch (err) {
+      if (QBE.shell && QBE.shell.toast) QBE.shell.toast("No se pudo exportar el Excel.", true);
+      return false;
+    }
+  }
   function fechaHoyInput() {
     var d = new Date();
     return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
@@ -445,7 +593,7 @@
     var hoy = fechaHoyInput();
     return state.rows.filter(function (r) { return isoFecha(r.fecha) === hoy; });
   }
-  QBE.campo = { bind: bind, ensure: ensure, reload: reload, load: load, rows: rows, today: today };
+  QBE.campo = { bind: bind, ensure: ensure, reload: reload, load: load, rows: rows, today: today, exportExcel: exportExcel };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
   else bind();
 })(typeof window !== "undefined" ? window : globalThis);
