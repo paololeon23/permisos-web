@@ -145,6 +145,8 @@ select option:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: #142016;
+  font-weight: 800;
 }
 .qbe-select-btn .qbe-select-caret {
   flex: 0 0 auto;

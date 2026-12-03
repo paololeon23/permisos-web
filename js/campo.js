@@ -1,4 +1,4 @@
-/* Incidencias de campo — solo GET de la hoja ACUMULADOS. */
+/* Incidencias de campo — ACUMULADOS + SEGUIMIENTO/HISTORIAL (misma API). */
 (function (root) {
   var QBE = root.QBE || (root.QBE = {});
   var API =
@@ -13,7 +13,41 @@
     { id: "conducta", label: "Conducta", short: "Conducta" },
   ];
   var SIZES = [20, 50, 100];
-  var state = { rows: [], view: [], page: 1, size: 20, dni: "", loaded: false, busy: false };
+  var ESTADOS_RRHH = [
+    { id: "pendiente", label: "Pendiente", cls: "st-pend" },
+    { id: "revision", label: "En revisión", cls: "st-rev" },
+    { id: "cerrada", label: "Cerrada", cls: "st-cer" },
+  ];
+  var ACCIONES_RRHH = [
+    "Llamada de atención",
+    "Reunión con supervisor",
+    "Seguimiento",
+    "Medida disciplinaria",
+    "Cierre del caso",
+  ];
+  /* Flujo RR.HH. (3 estados): Pendiente → En revisión → Cerrada. No se regresa. */
+  var FLUJO_ORDEN = {
+    pendiente: 0,
+    revision: 1,
+    cerrada: 2,
+  };
+  var FLUJO_NEXT = {
+    pendiente: ["revision", "cerrada"],
+    revision: ["revision", "cerrada"],
+    cerrada: ["cerrada"],
+  };
+  var state = {
+    rows: [],
+    view: [],
+    page: 1,
+    size: 20,
+    dni: "",
+    loaded: false,
+    busy: false,
+    manageId: "",
+    saving: false,
+  };
+  var rrLocal = {};
 
   function $(id) {
     return document.getElementById(id);
@@ -74,7 +108,33 @@
       acumulado: acumulado,
       tipo: raw.tipo || "",
       texto: String(raw.texto || raw.descripcion || ""),
+      estadoRrhh: normEstado(raw.estadoRrhh || raw.estado || "pendiente"),
+      accionRrhh: String(raw.accionRrhh || raw.accion || ""),
+      fechaAtencion: String(raw.fechaAtencion || ""),
+      observacionRrhh: String(raw.observacionRrhh || raw.observacion || ""),
+      historialApi: Array.isArray(raw.historial) ? raw.historial : [],
     };
+  }
+  function applyJoinedRrhh(rows) {
+    (rows || []).forEach(function (r) {
+      if (!r || !r.id) return;
+      var hist = (r.historialApi || []).map(function (h) {
+        return histEntry({
+          when: h.when || "",
+          title: h.title || (h.estado ? estadoMeta(h.estado).label + " – RR. HH." : h.text || ""),
+          detail: h.observacion || h.detail || "",
+          text: h.text || "",
+        });
+      });
+      if (hist.length) hist = hist.slice().reverse();
+      rrLocal[r.id] = {
+        estado: normEstado(r.estadoRrhh || "pendiente"),
+        accion: r.accionRrhh || ACCIONES_RRHH[0],
+        fechaAtencion: r.fechaAtencion || "",
+        observacion: r.observacionRrhh || "",
+        historial: hist,
+      };
+    });
   }
   function countHtml(n) {
     n = num(n);
@@ -87,6 +147,308 @@
     if (label === "Medida") cls = "nivel-med";
     else if (label === "Estado crítico") cls = "nivel-cri";
     return '<span class="nivel ' + cls + '">' + esc(label) + "</span>";
+  }
+  function estadoMeta(id) {
+    var hit = null;
+    ESTADOS_RRHH.forEach(function (e) {
+      if (e.id === id) hit = e;
+    });
+    return hit || ESTADOS_RRHH[0];
+  }
+  function normEstado(id) {
+    var s = String(id || "pendiente");
+    if (s === "seguimiento" || s === "atendida") return "revision";
+    return Object.prototype.hasOwnProperty.call(FLUJO_ORDEN, s) ? s : "pendiente";
+  }
+  function puedeTransicionar(from, to) {
+    from = normEstado(from);
+    to = normEstado(to);
+    var allow = FLUJO_NEXT[from] || ["pendiente"];
+    return allow.indexOf(to) >= 0;
+  }
+  function casoCerrado(rr) {
+    return normEstado(rr && rr.estado) === "cerrada";
+  }
+  function validarSeguimiento(prev, next) {
+    var from = normEstado(prev.estado);
+    var to = normEstado(next.estado);
+    if (from === "cerrada") {
+      return "El caso ya está cerrado. No se puede modificar ni regresar.";
+    }
+    if (to === "pendiente") {
+      return "Todos los casos empiezan en Pendiente. Elija En revisión o Cerrada.";
+    }
+    if (!puedeTransicionar(from, to)) {
+      return (
+        "No se puede pasar de «" +
+        estadoMeta(from).label +
+        "» a «" +
+        estadoMeta(to).label +
+        "». El flujo solo avanza (Pendiente → En revisión → Cerrada)."
+      );
+    }
+    if (!String(next.accion || "").trim()) {
+      return "Elija la acción tomada.";
+    }
+    if (to === "cerrada" && next.accion !== "Cierre del caso") {
+      return "Para cerrar el caso la acción debe ser «Cierre del caso».";
+    }
+    if (next.accion === "Cierre del caso" && to !== "cerrada") {
+      return "Si la acción es «Cierre del caso», el estado debe ser Cerrada.";
+    }
+    if (to === "revision" || to === "cerrada") {
+      if (!String(next.observacion || "").trim()) {
+        return "Ingrese una observación para registrar el avance.";
+      }
+    }
+    if (to === "cerrada") {
+      if (!String(next.fechaAtencion || "").trim()) {
+        return "Indique la fecha de atención antes de cerrar el caso.";
+      }
+    }
+    return "";
+  }
+  function estadosPermitidos(from) {
+    from = normEstado(from);
+    var allow = FLUJO_NEXT[from] || ["revision", "cerrada"];
+    return ESTADOS_RRHH.filter(function (e) {
+      return e.id !== "pendiente" && allow.indexOf(e.id) >= 0;
+    });
+  }
+  function histEntry(h) {
+    h = h || {};
+    if (h.title || h.detail) {
+      return {
+        when: h.when || "",
+        title: h.title || h.text || "",
+        detail: h.detail || "",
+        text: h.text || [h.title, h.detail].filter(Boolean).join(" — "),
+      };
+    }
+    var raw = String(h.text || "");
+    var parts = raw.split(/\s+[—–-]\s+/);
+    if (parts.length >= 2) {
+      return {
+        when: h.when || "",
+        title: parts[0],
+        detail: parts.slice(1).join(" — "),
+        text: raw,
+      };
+    }
+    return {
+      when: h.when || "",
+      title: raw || "Actualización",
+      detail: "",
+      text: raw,
+    };
+  }
+  function esRegistroItem(h) {
+    if (!h) return false;
+    if (h.kind === "registro") return true;
+    return fold(h.title || h.text || "").indexOf("registro de incidencia") >= 0;
+  }
+  function histHtml(list) {
+    var items = list || [];
+    var last = items.length - 1;
+    return items
+      .map(function (item, idx) {
+        var h = histEntry(item);
+        var detail = String(h.detail || "").trim();
+        var long = detail.length > 90;
+        var detailHtml = "";
+        if (detail) {
+          detailHtml =
+            '<div class="hist-detail-wrap' +
+            (long ? " is-clamp" : "") +
+            '">' +
+            '<p class="hist-detail">' +
+            esc(detail) +
+            "</p>" +
+            (long
+              ? '<button type="button" class="hist-more" data-hist-more>Ver más</button>'
+              : "") +
+            "</div>";
+        }
+        return (
+          '<li class="' +
+          (idx === last ? "is-latest" : "") +
+          (esRegistroItem(item) ? " is-registro" : "") +
+          '">' +
+          '<span class="hist-dot" aria-hidden="true"></span>' +
+          '<div class="hist-body">' +
+          '<strong class="hist-when">' +
+          esc(h.when || "—") +
+          "</strong>" +
+          '<span class="hist-title">' +
+          esc(h.title || "—") +
+          "</span>" +
+          detailHtml +
+          "</div></li>"
+        );
+      })
+      .join("");
+  }
+  function sessionUser() {
+    try {
+      var s = QBE.auth && QBE.auth.session ? QBE.auth.session() : null;
+      return String((s && (s.nombre || s.name || s.user || s.email)) || "") || "RR.HH.";
+    } catch (e) {
+      return "RR.HH.";
+    }
+  }
+  function seedRegistro(row) {
+    return {
+      when: String((row && row.fecha) || "") + (row && row.hora ? " " + row.hora : ""),
+      title: "Registro de incidencia (Supervisor)",
+      detail: row && row.incidencia ? String(row.incidencia) : "",
+      text: "Registro de incidencia (Supervisor)",
+      kind: "registro",
+    };
+  }
+  function seedHistorial(row) {
+    return [seedRegistro(row)];
+  }
+  function tieneRegistroIncidencia(list) {
+    return (list || []).some(esRegistroItem);
+  }
+  /**
+   * Orden fijo:
+   * 1) Registro de incidencia (Supervisor) — siempre primero
+   * 2+) avances RR.HH. en orden (En revisión, luego Cerrada, etc.)
+   */
+  function ensureRegistroHistorial(row, list) {
+    var reg = seedRegistro(row);
+    var rest = [];
+    (list || []).forEach(function (h) {
+      if (!h || esRegistroItem(h)) return;
+      rest.push(histEntry(h));
+    });
+    return [reg].concat(rest);
+  }
+  function appendHistorialEvent(row, list, event) {
+    var base = ensureRegistroHistorial(row, list);
+    var rest = base.slice(1);
+    rest.push({
+      when: event.when || "",
+      title: event.title || "",
+      detail: event.detail || "",
+      text: event.text || "",
+      kind: event.kind || "rrhh",
+    });
+    return [base[0]].concat(rest);
+  }
+  function rrOf(row) {
+    var id = String((row && row.id) || "");
+    if (rrLocal[id]) {
+      var cur = rrLocal[id];
+      cur.historial = ensureRegistroHistorial(row, cur.historial || []);
+      return cur;
+    }
+    return {
+      estado: "pendiente",
+      accion: ACCIONES_RRHH[0],
+      fechaAtencion: "",
+      observacion: "",
+      historial: seedHistorial(row),
+    };
+  }
+  function mergeRrhhPack(pack) {
+    pack = pack || {};
+    var cases = pack.cases || {};
+    var histMap = pack.historial || {};
+    Object.keys(cases).forEach(function (id) {
+      var c = cases[id] || {};
+      var prev = rrLocal[id] || {};
+      var hist = (histMap[id] || []).map(function (h) {
+        var title = h.title || "";
+        if (!title && h.estado) title = estadoMeta(h.estado).label + " – RR. HH.";
+        if (!title) title = h.text || "Actualización";
+        return histEntry({
+          when: h.when || "",
+          title: title,
+          detail: h.observacion || h.detail || "",
+          text: h.text || "",
+        });
+      });
+      if (!hist.length && prev.historial) hist = prev.historial.slice();
+      /* API suele venir newest-first → invertir para: 1 registro, 2 revisión, … */
+      hist = hist.slice().reverse();
+      rrLocal[id] = {
+        estado: normEstado(c.estado || "pendiente"),
+        accion: c.accion || ACCIONES_RRHH[0],
+        fechaAtencion: c.fechaAtencion || "",
+        observacion: c.observacion || "",
+        historial: hist,
+      };
+    });
+    Object.keys(histMap).forEach(function (id) {
+      if (rrLocal[id]) return;
+      var hist = (histMap[id] || []).map(function (h) {
+        return histEntry({
+          when: h.when || "",
+          title: h.title || (h.estado ? estadoMeta(h.estado).label + " – RR. HH." : h.text || ""),
+          detail: h.observacion || h.detail || "",
+          text: h.text || "",
+        });
+      });
+      hist = hist.slice().reverse();
+      rrLocal[id] = {
+        estado: "pendiente",
+        accion: ACCIONES_RRHH[0],
+        fechaAtencion: "",
+        observacion: "",
+        historial: hist,
+      };
+    });
+  }
+  function loadRrhh() {
+    var q = "?panel=1";
+    if (state.dni) q += "&dni=" + encodeURIComponent(state.dni);
+    return fetch(API + q, { method: "GET", cache: "no-store", redirect: "follow" })
+      .then(function (res) {
+        return res.text().then(function (t) {
+          if (!res.ok) throw new Error("No se pudo leer seguimiento.");
+          var data = t ? JSON.parse(t) : {};
+          if (data && (data.cases || data.historial)) mergeRrhhPack(data);
+          var rows = listFrom(data).map(normalize);
+          if (rows.length) applyJoinedRrhh(rows);
+          return data;
+        });
+      })
+      .catch(function () {
+        return null;
+      });
+  }
+  function postSeguimiento(payload) {
+    return fetch(API, {
+      method: "POST",
+      cache: "no-store",
+      redirect: "follow",
+      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      body: JSON.stringify(payload),
+    }).then(function (res) {
+      return res.text().then(function (t) {
+        var data = {};
+        try {
+          data = t ? JSON.parse(t) : {};
+        } catch (err) {
+          data = {};
+        }
+        if (!res.ok || data.ok === false) {
+          throw new Error((data && data.error) || "No se pudo guardar el seguimiento.");
+        }
+        return data;
+      });
+    });
+  }
+  function estadoHtml(estadoId) {
+    var meta = estadoMeta(estadoId);
+    return '<span class="rrhh-st ' + meta.cls + '">' + esc(meta.label) + "</span>";
+  }
+  function fmtAtencion(iso) {
+    var m = String(iso || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return "—";
+    return m[3] + "/" + m[2] + "/" + m[1];
   }
   function isoFecha(fecha) {
     var m = String(fecha || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
@@ -154,10 +516,26 @@
     var head = $("campo-head");
     var body = $("campo-body");
     if (!head || !body) return;
-    var headers = ["Fecha", "Hora", "Trabajador", "DNI", "Cargo", "Nivel", "Incidencia", "Responsable", "Acumulado"];
+    var headers = [
+      "Fecha",
+      "Hora",
+      "Trabajador",
+      "DNI",
+      "Nivel",
+      "Acumulado",
+      "Responsable",
+      "Estado RR. HH.",
+      "Fecha de atención",
+      "Acciones",
+    ];
     head.innerHTML = headers
       .map(function (h, i) {
-        return '<th' + (i === headers.length - 1 ? ' class="th-acum"' : "") + ">" + esc(h) + "</th>";
+        var cls = "";
+        if (i === 4) cls = ' class="th-nivel"';
+        else if (i === 5) cls = ' class="th-acum"';
+        else if (i === headers.length - 1) cls = ' class="th-acciones"';
+        else if (i === 7 || i === 8) cls = ' class="th-rrhh"';
+        return "<th" + cls + ">" + esc(h) + "</th>";
       })
       .join("");
     var pages = Math.max(1, Math.ceil(state.view.length / state.size));
@@ -175,25 +553,33 @@
     } else {
       body.innerHTML = pageRows
         .map(function (r) {
-          var nivel = nivelDe(r);
+          var rr = rrOf(r);
           var cells = [
             esc(r.fecha || "—"),
             esc(r.hora || "—"),
             esc(r.trabajador || "—"),
             esc(r.dni || "—"),
-            esc(r.cargo || "—"),
-            nivelHtml(nivel),
-            esc(r.incidencia || "—"),
+            nivelHtml(nivelDe(r)),
+            '<span class="cnt-btn" aria-hidden="true">' + countHtml(r.acumulado) + "</span>",
             esc(r.responsable || "—"),
-            '<button type="button" class="cnt-btn" data-campo-open="' + esc(r.id) + '" aria-label="Ver acumulado">' + countHtml(r.acumulado) + "</button>",
+            estadoHtml(rr.estado),
+            esc(fmtAtencion(rr.fechaAtencion)),
+            '<button type="button" class="gestionar-btn" data-campo-open="' +
+              esc(r.id) +
+              '" aria-label="Gestionar incidencia">' +
+              '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4l10.5-10.5a1.8 1.8 0 0 0-2.5-2.5L5.5 17.5V20z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M13 6.5l4 4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>' +
+              "Gestionar</button>",
           ];
           return (
-            '<tr class="campo-row" data-campo-open="' +
-            esc(r.id) +
-            '">' +
+            '<tr class="campo-row">' +
             cells
               .map(function (c, i) {
-                return "<td" + (i === cells.length - 1 ? ' class="td-acum"' : "") + ">" + c + "</td>";
+                var cls = "";
+                if (i === 4) cls = ' class="td-nivel"';
+                else if (i === 5) cls = ' class="td-acum"';
+                else if (i === cells.length - 1) cls = ' class="td-acciones"';
+                else if (i === 7 || i === 8) cls = ' class="td-rrhh"';
+                return "<td" + cls + ">" + c + "</td>";
               })
               .join("") +
             "</tr>"
@@ -305,20 +691,35 @@
     state.busy = true;
     state.dni = String(dni || "").replace(/\D/g, "");
     if (!quiet) setLoading(true, "Cargando incidencias…");
-    var url = API + (state.dni ? "?dni=" + encodeURIComponent(state.dni) : "");
+    /* Un solo GET panel: ACUMULADOS + SEGUIMIENTO + HISTORIAL ya unidos. */
+    var url = API + "?panel=1" + (state.dni ? "&dni=" + encodeURIComponent(state.dni) : "");
     return fetch(url, { method: "GET", cache: "no-store", redirect: "follow" })
       .then(function (res) {
         return res.text().then(function (t) {
           if (!res.ok) throw new Error("No se pudo leer acumulados.");
-          var data = t ? JSON.parse(t) : [];
-          state.rows = listFrom(data).map(normalize);
-          state.page = 1;
-          state.loaded = true;
-          paint();
-          if (!quiet && QBE.shell && QBE.shell.toast) {
-            QBE.shell.toast(state.rows.length + " acumulado" + (state.rows.length === 1 ? "" : "s"));
-          }
+          return t ? JSON.parse(t) : [];
         });
+      })
+      .then(function (data) {
+        /* Fallback si aún no desplegaron el .gs nuevo (respuesta array). */
+        if (Array.isArray(data)) {
+          state.rows = data.map(normalize);
+          return loadRrhh().then(function () {
+            return data;
+          });
+        }
+        if (data && (data.cases || data.historial)) mergeRrhhPack(data);
+        state.rows = listFrom(data).map(normalize);
+        applyJoinedRrhh(state.rows);
+        return data;
+      })
+      .then(function () {
+        state.page = 1;
+        state.loaded = true;
+        paint();
+        if (!quiet && QBE.shell && QBE.shell.toast) {
+          QBE.shell.toast(state.rows.length + " acumulado" + (state.rows.length === 1 ? "" : "s"));
+        }
       })
       .catch(function (err) {
         state.rows = [];
@@ -355,6 +756,32 @@
     if (modal) {
       modal.addEventListener("click", function (e) {
         if (e.target.id === "campo-modal" || e.target.id === "campo-modal-close") closeActa();
+      });
+      modal.addEventListener("click", function (e) {
+        var more = e.target.closest("[data-hist-more]");
+        if (more) {
+          e.preventDefault();
+          var wrap = more.closest(".hist-detail-wrap");
+          if (!wrap) return;
+          var open = wrap.classList.toggle("is-open");
+          wrap.classList.toggle("is-clamp", !open);
+          more.textContent = open ? "Ver menos" : "Ver más";
+          if (open) {
+            var bodyScroll = $("campo-modal-body");
+            if (bodyScroll) {
+              try {
+                wrap.scrollIntoView({ block: "nearest", behavior: "smooth" });
+              } catch (err) {
+                /* ignore */
+              }
+            }
+          }
+          return;
+        }
+        var save = e.target.closest("[data-campo-save]");
+        if (!save) return;
+        e.preventDefault();
+        saveGestion();
       });
     }
     document.addEventListener("keydown", function (e) {
@@ -471,37 +898,273 @@
     var modal = $("campo-modal");
     var body = $("campo-modal-body");
     if (!row || !modal || !body) return;
-    var nivel = nivelDe(row);
-    if ($("campo-modal-kicker")) $("campo-modal-kicker").textContent = row.fecha + " · " + (row.hora || "—");
-    if ($("campo-modal-name")) $("campo-modal-name").textContent = row.trabajador || "Sin nombre";
-    var regs = COUNTS.filter(function (c) { return num(row.conteos[c.id]) > 0; });
-    var tabla = regs.length
-      ? '<table class="acta-table"><thead><tr><th>Registro</th><th>Cantidad</th></tr></thead><tbody>' +
-        regs.map(function (c) {
-          return "<tr><td>" + esc(c.label) + "</td><td>" + countHtml(row.conteos[c.id]) + "</td></tr>";
-        }).join("") +
-        "<tr class=\"acta-total\"><td>Acumulado</td><td>" + countHtml(row.acumulado) + "</td></tr></tbody></table>"
-      : '<p class="acta-empty">Sin cantidades en este registro.</p>';
-    var puntos = observacionesPuntuales(row.texto);
-    var texto = puntos.length
-      ? "<ul class=\"acta-texto\">" + puntos.map(function (p) { return "<li>" + esc(p) + "</li>"; }).join("") + "</ul>"
-      : '<p class="acta-empty">Sin observación puntual. Solo figura el tipo de incidencia arriba.</p>';
+    var rr = rrOf(row);
+    var locked = casoCerrado(rr);
+    state.manageId = String(row.id || "");
+    if ($("campo-modal-kicker")) $("campo-modal-kicker").textContent = locked ? "Caso cerrado" : "Gestionar incidencia";
+    if ($("campo-modal-name")) {
+      $("campo-modal-name").textContent =
+        (row.fecha || "—") + (row.hora ? " · " + row.hora : "");
+    }
+    var permitidos = estadosPermitidos(rr.estado);
+    var selectedEstado =
+      normEstado(rr.estado) === "pendiente"
+        ? "revision"
+        : normEstado(rr.estado) === "cerrada"
+          ? "cerrada"
+          : "revision";
+    if (
+      !permitidos.some(function (e) {
+        return e.id === selectedEstado;
+      }) &&
+      permitidos[0]
+    ) {
+      selectedEstado = permitidos[0].id;
+    }
+    var estadoOpts = permitidos
+      .map(function (e) {
+        return (
+          '<option value="' +
+          e.id +
+          '"' +
+          (e.id === selectedEstado ? " selected" : "") +
+          ">" +
+          esc(e.label) +
+          "</option>"
+        );
+      })
+      .join("");
+    var accionOpts = ACCIONES_RRHH.map(function (a) {
+      return (
+        '<option value="' +
+        esc(a) +
+        '"' +
+        (a === rr.accion ? " selected" : "") +
+        ">" +
+        esc(a) +
+        "</option>"
+      );
+    }).join("");
+    var hist = histHtml(rr.historial || []);
+    var flujoHint =
+      '<p class="gestionar-hint" id="campo-rr-hint">' +
+      (locked
+        ? "Caso cerrado: solo lectura. No se puede regresar a Pendiente ni editar."
+        : "Estado actual: " +
+          estadoMeta(rr.estado).label +
+          ". Elija En revisión o Cerrada (Pendiente es automático al crear).") +
+      "</p>";
+    var saveHtml = locked
+      ? '<div class="gestionar-actions"><button type="button" class="ghost-btn" disabled>Cerrado</button></div>'
+      : '<div class="gestionar-actions"><button type="button" class="tool-btn" data-campo-save>Guardar</button></div>';
+    var dis = locked ? " disabled" : "";
     body.innerHTML =
-      '<div class="acta-top">' + nivelHtml(nivel) + "<span>" + esc(row.id || "—") + "</span></div>" +
-      '<dl class="acta-facts">' +
-      "<div><dt>DNI</dt><dd>" + esc(row.dni || "—") + "</dd></div>" +
-      "<div><dt>Cargo</dt><dd>" + esc(row.cargo || "—") + "</dd></div>" +
-      "<div><dt>Incidencia</dt><dd>" + esc(row.incidencia || "—") + "</dd></div>" +
-      "<div><dt>Responsable</dt><dd>" + esc(row.responsable || "—") + "</dd></div>" +
-      "<div><dt>DNI responsable</dt><dd>" + esc(row.dniResp || "—") + "</dd></div>" +
-      "</dl>" +
-      '<section class="acta-block"><h3>Registros</h3>' + tabla + "</section>" +
-      '<section class="acta-block"><h3>Observación para RR.HH.</h3>' + texto + "</section>";
+      '<div class="gestionar-grid">' +
+      '<section class="gestionar-col">' +
+      "<h3>Información del registro</h3>" +
+      '<dl class="gestionar-facts">' +
+      "<div><dt>Trabajador</dt><dd>" +
+      esc(row.trabajador || "—") +
+      "</dd></div>" +
+      "<div><dt>DNI</dt><dd>" +
+      esc(row.dni || "—") +
+      "</dd></div>" +
+      "<div><dt>Cargo</dt><dd>" +
+      esc(row.cargo || "—") +
+      "</dd></div>" +
+      "<div><dt>Incidencia</dt><dd>" +
+      esc(row.incidencia || "—") +
+      "</dd></div>" +
+      "<div><dt>Responsable (Campo)</dt><dd>" +
+      esc(row.responsable || "—") +
+      "</dd></div>" +
+      "<div><dt>Nivel</dt><dd>" +
+      nivelHtml(nivelDe(row)) +
+      "</dd></div>" +
+      "</dl></section>" +
+      '<section class="gestionar-col' +
+      (locked ? " is-locked" : "") +
+      '">' +
+      "<h3>Registro de seguimiento</h3>" +
+      flujoHint +
+      '<label class="field"><span>Estado</span><select id="campo-rr-estado"' +
+      dis +
+      ">" +
+      estadoOpts +
+      "</select></label>" +
+      '<label class="field"><span>Acción tomada</span><select id="campo-rr-accion"' +
+      dis +
+      ">" +
+      accionOpts +
+      "</select></label>" +
+      '<label class="field"><span>Fecha de atención</span><input id="campo-rr-fecha" type="date" value="' +
+      esc(rr.fechaAtencion || "") +
+      '"' +
+      dis +
+      " /></label>" +
+      '<label class="field field-area"><span>Observación</span><textarea id="campo-rr-obs" rows="4" placeholder="Detalle del seguimiento…"' +
+      dis +
+      ">" +
+      esc(rr.observacion || "") +
+      "</textarea></label>" +
+      saveHtml +
+      "</section>" +
+      '<section class="gestionar-col">' +
+      "<h3>Historial del caso</h3>" +
+      (hist
+        ? '<ol class="gestionar-hist">' + hist + "</ol>"
+        : '<p class="acta-empty">Sin historial todavía.</p>') +
+      "</section></div>";
     modal.hidden = false;
+    modal.removeAttribute("hidden");
+    document.documentElement.classList.add("campo-modal-open");
+    if (QBE.datepicker && QBE.datepicker.bind) QBE.datepicker.bind(body);
+    if (QBE.selects && QBE.selects.init) QBE.selects.init(body);
+    if (!locked) {
+      var estEl = $("campo-rr-estado");
+      var accEl = $("campo-rr-accion");
+      function syncAccionEstado() {
+        if (!estEl || !accEl) return;
+        if (accEl.value === "Cierre del caso") estEl.value = "cerrada";
+        if (estEl.value === "cerrada" && accEl.value !== "Cierre del caso") {
+          accEl.value = "Cierre del caso";
+        }
+        if (QBE.selects) {
+          QBE.selects.refresh(estEl);
+          QBE.selects.refresh(accEl);
+        }
+        var hint = $("campo-rr-hint");
+        if (!hint) return;
+        var to = estEl.value;
+        if (to === "cerrada") {
+          hint.textContent =
+            "Cerrar caso: observación + fecha de atención. Acción = Cierre del caso. No se revierte.";
+        } else {
+          hint.textContent =
+            "Pasar a En revisión: observación obligatoria. Pendiente no se elige (ya comienza así).";
+        }
+      }
+      if (estEl) estEl.addEventListener("change", syncAccionEstado);
+      if (accEl) accEl.addEventListener("change", syncAccionEstado);
+      syncAccionEstado();
+    }
+  }
+  function saveGestion() {
+    var id = state.manageId;
+    if (!id || state.saving) return;
+    var row = null;
+    (state.rows || []).forEach(function (r) {
+      if (String(r.id) === String(id)) row = r;
+    });
+    if (!row) return;
+    var prev = rrOf(row);
+    if (casoCerrado(prev)) {
+      if (QBE.shell && QBE.shell.toast) {
+        QBE.shell.toast("El caso está cerrado. No se puede modificar.", true);
+      }
+      return;
+    }
+    var estado = ($("campo-rr-estado") && $("campo-rr-estado").value) || prev.estado;
+    var accion = ($("campo-rr-accion") && $("campo-rr-accion").value) || prev.accion;
+    var fecha = ($("campo-rr-fecha") && $("campo-rr-fecha").value) || "";
+    var obs = ($("campo-rr-obs") && $("campo-rr-obs").value) || "";
+    if (accion === "Cierre del caso") estado = "cerrada";
+    if (estado === "cerrada") accion = "Cierre del caso";
+    var check = validarSeguimiento(prev, {
+      estado: estado,
+      accion: accion,
+      fechaAtencion: fecha,
+      observacion: obs,
+    });
+    if (check) {
+      if (QBE.shell && QBE.shell.toast) QBE.shell.toast(check, true);
+      return;
+    }
+    var meta = estadoMeta(estado);
+    var now = new Date();
+    var stamp =
+      ("0" + now.getDate()).slice(-2) +
+      "/" +
+      ("0" + (now.getMonth() + 1)).slice(-2) +
+      "/" +
+      now.getFullYear() +
+      " " +
+      ("0" + now.getHours()).slice(-2) +
+      ":" +
+      ("0" + now.getMinutes()).slice(-2);
+    var title = meta.label + " – RR. HH.";
+    var text = title + (obs ? " — " + obs : "");
+    var hist = appendHistorialEvent(row, prev.historial || [], {
+      when: stamp,
+      title: title,
+      detail: obs || (accion ? "Acción: " + accion : ""),
+      text: text,
+      kind: "rrhh",
+    });
+    var localCase = {
+      estado: estado,
+      accion: accion,
+      fechaAtencion: fecha,
+      observacion: obs,
+      historial: hist.slice(0, 40),
+    };
+    var btn = document.querySelector("[data-campo-save]");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Guardando…";
+    }
+    state.saving = true;
+    /* Optimistic: pinta ya; el POST confirma. Sin loading fullscreen ni GET extra. */
+    rrLocal[id] = localCase;
+    postSeguimiento({
+      action: "seguimiento",
+      id: id,
+      estado: estado,
+      accion: accion,
+      fechaAtencion: fecha,
+      observacion: obs,
+      when: stamp,
+      text: text,
+      usuario: sessionUser(),
+    })
+      .then(function (data) {
+        if (data && data.case) {
+          localCase.estado = data.case.estado || localCase.estado;
+          localCase.accion = data.case.accion || localCase.accion;
+          localCase.fechaAtencion = data.case.fechaAtencion || localCase.fechaAtencion;
+          localCase.observacion = data.case.observacion || localCase.observacion;
+          rrLocal[id] = localCase;
+        }
+        if (QBE.shell && QBE.shell.toast) QBE.shell.toast("Guardado · " + meta.label);
+        if (QBE.audit) QBE.audit.add("Seguimiento RR.HH.", id + " · " + meta.label);
+        closeActa();
+        paint();
+      })
+      .catch(function (err) {
+        if (QBE.shell && QBE.shell.toast) {
+          QBE.shell.toast(
+            (err && err.message) ||
+              "No se confirmó el guardado. Revise el despliegue del Apps Script.",
+            true
+          );
+        }
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "Guardar";
+        }
+      })
+      .finally(function () {
+        state.saving = false;
+      });
   }
   function closeActa() {
     var modal = $("campo-modal");
-    if (modal) modal.hidden = true;
+    if (modal) {
+      modal.hidden = true;
+      modal.setAttribute("hidden", "");
+    }
+    state.manageId = "";
+    document.documentElement.classList.remove("campo-modal-open");
   }
   function rows() {
     return state.rows.slice();
